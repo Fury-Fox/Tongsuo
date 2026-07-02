@@ -184,8 +184,10 @@ static int bp_inner_product_proof_encode(bp_inner_product_proof_t *ip_proof,
 
     len += sk_len;
 
-    if (out == NULL)
+    if (out == NULL) {
+        sk_BIGNUM_free(sk_bn);
         return len;
+    }
 
     sk_len = zkp_stack_of_bignum_encode(sk_bn, p, bn_len);
     if (sk_len == 0)
@@ -623,7 +625,7 @@ BP_WITNESS *BP_WITNESS_decode(const unsigned char *in, size_t size, int flag)
 
     witness->group = group;
 
-    witness->references = 1;
+    CRYPTO_NEW_REF(&witness->references, 1);
     if ((witness->lock = CRYPTO_THREAD_lock_new()) == NULL)
         goto err;
 
@@ -662,10 +664,15 @@ size_t BP_RANGE_PROOF_encode(const BP_RANGE_PROOF *proof, unsigned char *out,
     }
 
     sk_point = sk_EC_POINT_new_reserve(NULL, 4);
-    sk_bn = sk_BIGNUM_new_reserve(NULL, 3);
-    if (sk_point == NULL || sk_bn == NULL) {
+    if (sk_point == NULL) {
         ERR_raise(ERR_LIB_ZKP_BP, ERR_R_MALLOC_FAILURE);
         return 0;
+    }
+
+    sk_bn = sk_BIGNUM_new_reserve(NULL, 3);
+    if (sk_bn == NULL) {
+        ERR_raise(ERR_LIB_ZKP_BP, ERR_R_MALLOC_FAILURE);
+        goto end;
     }
 
     ip_proof = proof->ip_proof;
@@ -815,7 +822,7 @@ BP_RANGE_PROOF *BP_RANGE_PROOF_decode(const unsigned char *in, size_t size)
     if (proof == NULL)
         goto err;
 
-    proof->references = 1;
+    CRYPTO_NEW_REF(&proof->references, 1);
     if ((proof->lock = CRYPTO_THREAD_lock_new()) == NULL) {
         ERR_raise(ERR_LIB_ZKP_BP, ERR_R_MALLOC_FAILURE);
         goto err;
@@ -835,7 +842,7 @@ BP_RANGE_PROOF *BP_RANGE_PROOF_decode(const unsigned char *in, size_t size)
     proof->T2 = sk_EC_POINT_value(sk_point, 3);
 
     sk_bn = zkp_stack_of_bignum_decode(p, &len, bn_len);
-    if (sk_point == NULL)
+    if (sk_bn == NULL)
         goto err;
     p += len;
 
@@ -894,10 +901,15 @@ size_t BP_R1CS_PROOF_encode(const BP_R1CS_PROOF *proof, unsigned char *out,
     }
 
     sk_point = sk_EC_POINT_new_reserve(NULL, 11);
-    sk_bn = sk_BIGNUM_new_reserve(NULL, 3);
-    if (sk_point == NULL || sk_bn == NULL) {
+    if (sk_point == NULL) {
         ERR_raise(ERR_LIB_ZKP_BP, ERR_R_MALLOC_FAILURE);
         return 0;
+    }
+
+    sk_bn = sk_BIGNUM_new_reserve(NULL, 3);
+    if (sk_bn == NULL) {
+        ERR_raise(ERR_LIB_ZKP_BP, ERR_R_MALLOC_FAILURE);
+        goto end;
     }
 
     ip_proof = proof->ip_proof;
@@ -1061,7 +1073,7 @@ BP_R1CS_PROOF *BP_R1CS_PROOF_decode(const unsigned char *in, size_t size)
     if (proof == NULL)
         goto err;
 
-    proof->references = 1;
+    CRYPTO_NEW_REF(&proof->references, 1);
     if ((proof->lock = CRYPTO_THREAD_lock_new()) == NULL) {
         ERR_raise(ERR_LIB_ZKP_BP, ERR_R_MALLOC_FAILURE);
         goto err;
@@ -1102,7 +1114,7 @@ BP_R1CS_PROOF *BP_R1CS_PROOF_decode(const unsigned char *in, size_t size)
 #endif
 
     sk_bn = zkp_stack_of_bignum_decode(p, &len, bn_len);
-    if (sk_point == NULL)
+    if (sk_bn == NULL)
         goto err;
     p += len;
 

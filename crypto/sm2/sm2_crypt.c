@@ -1,5 +1,5 @@
 /*
- * Copyright 2017-2021 The OpenSSL Project Authors. All Rights Reserved.
+ * Copyright 2017-2024 The OpenSSL Project Authors. All Rights Reserved.
  * Copyright 2017 Ribose Inc. All Rights Reserved.
  * Ported from Ribose contributions from Botan.
  *
@@ -46,25 +46,24 @@ IMPLEMENT_STATIC_ASN1_FUNCTIONS(SM2_Ciphertext)
 
 static size_t ec_field_size(const EC_GROUP *group)
 {
-    /* Is there some simpler way to do this? */
-    BIGNUM *p = BN_new();
-    BIGNUM *a = BN_new();
-    BIGNUM *b = BN_new();
-    size_t field_size = 0;
+    const BIGNUM *p = EC_GROUP_get0_field(group);
 
-    if (p == NULL || a == NULL || b == NULL)
-       goto done;
+    if (p == NULL)
+        return 0;
 
-    if (!EC_GROUP_get_curve(group, p, a, b, NULL))
-        goto done;
-    field_size = (BN_num_bits(p) + 7) / 8;
+    return BN_num_bytes(p);
+}
 
- done:
-    BN_free(p);
-    BN_free(a);
-    BN_free(b);
+static int is_all_zeros(const unsigned char *msg, size_t msglen)
+{
+    unsigned char re = 0;
+    size_t i;
 
-    return field_size;
+    for (i = 0; i < msglen; i++) {
+        re |= msg[i];
+    }
+
+    return re == 0 ? 1 : 0;
 }
 
 int ossl_sm2_plaintext_size(const unsigned char *ct, size_t ct_size,
@@ -92,7 +91,7 @@ int ossl_sm2_ciphertext_size(const EC_KEY *key, const EVP_MD *digest,
     const int md_size = EVP_MD_get_size(digest);
     size_t sz;
 
-    if (field_size == 0 || md_size < 0)
+    if (field_size == 0 || md_size <= 0)
         return 0;
 
     /* Integer and string are simple type; set constructed = 0, means primitive and definite length encoding. */
@@ -151,9 +150,13 @@ int ossl_sm2_encrypt(const EC_KEY *key,
 
     kG = EC_POINT_new(group);
     kP = EC_POINT_new(group);
+    if (kG == NULL || kP == NULL) {
+        ERR_raise(ERR_LIB_SM2, ERR_R_EC_LIB);
+        goto done;
+    }
     ctx = BN_CTX_new_ex(libctx);
-    if (kG == NULL || kP == NULL || ctx == NULL) {
-        ERR_raise(ERR_LIB_SM2, ERR_R_MALLOC_FAILURE);
+    if (ctx == NULL) {
+        ERR_raise(ERR_LIB_SM2, ERR_R_BN_LIB);
         goto done;
     }
 
@@ -172,13 +175,16 @@ int ossl_sm2_encrypt(const EC_KEY *key,
     x2y2 = OPENSSL_zalloc(2 * field_size);
     C3 = OPENSSL_zalloc(C3_size);
 
-    if (x2y2 == NULL || C3 == NULL) {
-        ERR_raise(ERR_LIB_SM2, ERR_R_MALLOC_FAILURE);
+    if (x2y2 == NULL || C3 == NULL)
         goto done;
-    }
 
     memset(ciphertext_buf, 0, *ciphertext_len);
 
+    msg_mask = OPENSSL_zalloc(msg_len);
+    if (msg_mask == NULL)
+       goto done;
+
+again:
     if (!BN_priv_rand_range_ex(k, order, 0, ctx)) {
         ERR_raise(ERR_LIB_SM2, ERR_R_INTERNAL_ERROR);
         goto done;
@@ -198,17 +204,16 @@ int ossl_sm2_encrypt(const EC_KEY *key,
         goto done;
     }
 
-    msg_mask = OPENSSL_zalloc(msg_len);
-    if (msg_mask == NULL) {
-       ERR_raise(ERR_LIB_SM2, ERR_R_MALLOC_FAILURE);
-       goto done;
-   }
-
     /* X9.63 with no salt happens to match the KDF used in SM2 */
     if (!ossl_ecdh_kdf_X9_63(msg_mask, msg_len, x2y2, 2 * field_size, NULL, 0,
                              digest, libctx, propq)) {
         ERR_raise(ERR_LIB_SM2, ERR_R_EVP_LIB);
         goto done;
+    }
+
+    if (is_all_zeros(msg_mask, msg_len)) {
+        memset(x2y2, 0, 2 * field_size);
+        goto again;
     }
 
     for (i = 0; i != msg_len; ++i)
@@ -234,7 +239,7 @@ int ossl_sm2_encrypt(const EC_KEY *key,
     ctext_struct.C2 = ASN1_OCTET_STRING_new();
 
     if (ctext_struct.C3 == NULL || ctext_struct.C2 == NULL) {
-       ERR_raise(ERR_LIB_SM2, ERR_R_MALLOC_FAILURE);
+       ERR_raise(ERR_LIB_SM2, ERR_R_ASN1_LIB);
        goto done;
     }
     if (!ASN1_OCTET_STRING_set(ctext_struct.C3, C3, C3_size)
@@ -319,7 +324,7 @@ int ossl_sm2_decrypt(const EC_KEY *key,
 
     ctx = BN_CTX_new_ex(libctx);
     if (ctx == NULL) {
-        ERR_raise(ERR_LIB_SM2, ERR_R_MALLOC_FAILURE);
+        ERR_raise(ERR_LIB_SM2, ERR_R_BN_LIB);
         goto done;
     }
 
@@ -336,14 +341,12 @@ int ossl_sm2_decrypt(const EC_KEY *key,
     x2y2 = OPENSSL_zalloc(2 * field_size);
     computed_C3 = OPENSSL_zalloc(hash_size);
 
-    if (msg_mask == NULL || x2y2 == NULL || computed_C3 == NULL) {
-        ERR_raise(ERR_LIB_SM2, ERR_R_MALLOC_FAILURE);
+    if (msg_mask == NULL || x2y2 == NULL || computed_C3 == NULL)
         goto done;
-    }
 
     C1 = EC_POINT_new(group);
     if (C1 == NULL) {
-        ERR_raise(ERR_LIB_SM2, ERR_R_MALLOC_FAILURE);
+        ERR_raise(ERR_LIB_SM2, ERR_R_EC_LIB);
         goto done;
     }
 
@@ -364,12 +367,17 @@ int ossl_sm2_decrypt(const EC_KEY *key,
         goto done;
     }
 
+    if (is_all_zeros(msg_mask, msg_len)) {
+        ERR_raise(ERR_LIB_SM2, SM2_R_INVALID_ENCODING);
+        goto done;
+    }
+
     for (i = 0; i != msg_len; ++i)
         ptext_buf[i] = C2[i] ^ msg_mask[i];
 
     hash = EVP_MD_CTX_new();
     if (hash == NULL) {
-        ERR_raise(ERR_LIB_SM2, ERR_R_MALLOC_FAILURE);
+        ERR_raise(ERR_LIB_SM2, ERR_R_EVP_LIB);
         goto done;
     }
 
@@ -403,4 +411,137 @@ int ossl_sm2_decrypt(const EC_KEY *key,
     EVP_MD_CTX_free(hash);
 
     return rc;
+}
+
+unsigned char *ossl_sm2_ciphertext_encode(const BIGNUM *C1x, const BIGNUM *C1y,
+                                          const uint8_t *C2_data, size_t C2_len,
+                                          const uint8_t *C3_data, size_t C3_len,
+                                          size_t *ciphertext_len)
+{
+    unsigned char *ciphertext_buf = NULL;
+    struct SM2_Ciphertext_st ctext_struct;
+    int ciphertext_leni;
+
+    if (C1x == NULL || C1y == NULL || C2_data == NULL || C3_data == NULL) {
+        ERR_raise(ERR_LIB_SM2, ERR_R_PASSED_NULL_PARAMETER);
+        return NULL;
+    }
+
+    memset(&ctext_struct, 0, sizeof(ctext_struct));
+
+    ctext_struct.C1x = (BIGNUM *)C1x;
+    ctext_struct.C1y = (BIGNUM *)C1y;
+    ctext_struct.C2 = ASN1_OCTET_STRING_new();
+
+    if (ctext_struct.C2 == NULL) {
+        ERR_raise(ERR_LIB_SM2, ERR_R_MALLOC_FAILURE);
+        goto end;
+    }
+
+    if (!ASN1_OCTET_STRING_set(ctext_struct.C2, C2_data, C2_len))
+        goto end;
+
+    ctext_struct.C3 = ASN1_OCTET_STRING_new();
+
+    if (ctext_struct.C3 == NULL) {
+        ERR_raise(ERR_LIB_SM2, ERR_R_MALLOC_FAILURE);
+        goto end;
+    }
+
+    if (!ASN1_OCTET_STRING_set(ctext_struct.C3, C3_data, C3_len))
+        goto end;
+
+    ciphertext_leni = i2d_SM2_Ciphertext(&ctext_struct, &ciphertext_buf);
+    /* Ensure cast to size_t is safe */
+    if (ciphertext_leni < 0) {
+        ERR_raise(ERR_LIB_SM2, ERR_R_INTERNAL_ERROR);
+        goto end;
+    }
+    *ciphertext_len = (size_t)ciphertext_leni;
+
+ end:
+    if (ctext_struct.C2 != NULL)
+        ASN1_OCTET_STRING_free(ctext_struct.C2);
+
+    if (ctext_struct.C3 != NULL)
+        ASN1_OCTET_STRING_free(ctext_struct.C3);
+
+    return ciphertext_buf;
+}
+
+int ossl_sm2_ciphertext_decode(const uint8_t *ciphertext, size_t ciphertext_len,
+                               EC_POINT **C1p, uint8_t **C2_data,
+                               size_t *C2_len, uint8_t **C3_data,
+                               size_t *C3_len)
+{
+    int ok = 0;
+    EC_GROUP *group = NULL;
+    EC_POINT *C1 = NULL;
+    void *temp = NULL;
+    struct SM2_Ciphertext_st *sm2_ctext = NULL;
+
+    if (ciphertext == NULL) {
+        ERR_raise(ERR_LIB_SM2, ERR_R_PASSED_NULL_PARAMETER);
+        return 0;
+    }
+
+    sm2_ctext = d2i_SM2_Ciphertext(NULL, &ciphertext, ciphertext_len);
+    if (sm2_ctext == NULL) {
+        ERR_raise(ERR_LIB_SM2, SM2_R_ASN1_ERROR);
+        goto done;
+    }
+
+    if (C1p) {
+        group = EC_GROUP_new_by_curve_name(NID_sm2);
+        if (group == NULL)
+            goto done;
+
+        C1 = EC_POINT_new(group);
+        if (C1 == NULL)
+            goto done;
+
+        if (!EC_POINT_set_affine_coordinates(group, C1, sm2_ctext->C1x,
+                                            sm2_ctext->C1y, NULL))
+            goto done;
+
+        EC_POINT_free(*C1p);
+        *C1p = C1;
+        C1 = NULL;
+    }
+
+    if (C2_data) {
+        temp = OPENSSL_memdup(sm2_ctext->C2->data, sm2_ctext->C2->length);
+        if (temp == NULL) {
+            ERR_raise(ERR_LIB_SM2, ERR_R_MALLOC_FAILURE);
+            goto done;
+        }
+
+        OPENSSL_free(*C2_data);
+        *C2_data = temp;
+
+        if (C2_len)
+            *C2_len = sm2_ctext->C2->length;
+    }
+
+    if (C3_data) {
+        temp = OPENSSL_memdup(sm2_ctext->C3->data, sm2_ctext->C3->length);
+        if (temp == NULL) {
+            ERR_raise(ERR_LIB_SM2, ERR_R_MALLOC_FAILURE);
+            goto done;
+        }
+
+        OPENSSL_free(*C3_data);
+        *C3_data = temp;
+
+        if (C3_len)
+            *C3_len = sm2_ctext->C3->length;
+    }
+
+    ok = 1;
+done:
+    EC_POINT_free(C1);
+    EC_GROUP_free(group);
+    SM2_Ciphertext_free(sm2_ctext);
+
+    return ok;
 }

@@ -23,6 +23,7 @@
 # pragma once
 
 # include <openssl/e_os2.h>
+# include <openssl/opensslconf.h>
 
 # define CTYPE_MASK_lower       0x1
 # define CTYPE_MASK_upper       0x2
@@ -55,6 +56,10 @@ int ossl_ctype_check(int c, unsigned int mask);
 
 int ossl_tolower(int c);
 int ossl_toupper(int c);
+
+int ossl_isdigit(int c);
+int ossl_islower(int c);
+int ossl_isupper(int c);
 
 int ossl_isdigit(int c);
 int ossl_islower(int c);

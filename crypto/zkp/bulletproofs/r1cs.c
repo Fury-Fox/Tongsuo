@@ -120,7 +120,7 @@ BP_R1CS_PROOF *BP_R1CS_PROOF_new(BP_R1CS_CTX *ctx)
     BN_zero(proof->mu);
     BN_zero(proof->tx);
 
-    proof->references = 1;
+    CRYPTO_NEW_REF(&proof->references, 1);
 
     if ((proof->lock = CRYPTO_THREAD_lock_new()) == NULL) {
         ERR_raise(ERR_LIB_ZKP_BP, ERR_R_MALLOC_FAILURE);
@@ -140,8 +140,8 @@ void BP_R1CS_PROOF_free(BP_R1CS_PROOF *proof)
     if (proof == NULL)
         return;
 
-    CRYPTO_DOWN_REF(&proof->references, &ref, proof->lock);
-    REF_PRINT_COUNT("BP_R1CS_PROOF", proof);
+    CRYPTO_DOWN_REF(&proof->references, &ref);
+    REF_PRINT_COUNT("BP_R1CS_PROOF", ref, proof);
     if (ref > 0)
         return;
     REF_ASSERT_ISNT(ref < 0);
@@ -353,7 +353,7 @@ BP_R1CS_PROOF *BP_R1CS_PROOF_prove(BP_R1CS_CTX *ctx)
 
     bn_ctx = BN_CTX_new();
     if (bn_ctx == NULL)
-        return NULL;
+        goto err;
 
     BN_CTX_start(bn_ctx);
 
@@ -756,6 +756,11 @@ BP_R1CS_PROOF *BP_R1CS_PROOF_prove(BP_R1CS_CTX *ctx)
 err:
     ZKP_TRANSCRIPT_reset(transcript);
 
+    OPENSSL_free(wV);
+    OPENSSL_free(wO);
+    OPENSSL_free(wR);
+    OPENSSL_free(wL);
+
     bp_inner_product_ctx_free(ip_ctx);
     bp_inner_product_pub_param_free(ip_pp);
 
@@ -831,7 +836,8 @@ int BP_R1CS_PROOF_verify(BP_R1CS_CTX *ctx, BP_R1CS_PROOF *proof)
 
     v_n = sk_BP_VARIABLE_num(witness->sk_V);
     lg_n = sk_EC_POINT_num(ip_proof->sk_L);
-    if (padded_n != 1 << lg_n) {
+    if (lg_n < 0 || (lg_n >= (int)sizeof(int) * 8)
+        || ((unsigned int)padded_n != 1U << lg_n)) {
         ERR_raise(ERR_LIB_ZKP_BP, ERR_R_PASSED_INVALID_ARGUMENT);
         goto err;
     }

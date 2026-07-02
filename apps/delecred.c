@@ -74,6 +74,7 @@ int delecred_main(int argc, char **argv)
     unsigned char *dc_raw = NULL;
     unsigned long dc_raw_len = 0;
 
+    opt_set_unknown_name("digest");
     prog = opt_init(argc, argv, delecred_options);
     while ((o = opt_next()) != OPT_EOF) {
         switch (o) {
@@ -105,7 +106,8 @@ opthelp:
                 ee_key_file = opt_arg();
                 break;
             case OPT_SEC:
-                opt_int(opt_arg(), &valid_time);
+                if (!opt_int(opt_arg(), &valid_time))
+                    goto opthelp;
                 break;
             case OPT_EXPECT_VERIFY_MD:
                 expect_verify_hash = opt_arg();

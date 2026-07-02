@@ -17,9 +17,19 @@ OSSL_provider_init_fn ossl_fips_intern_provider_init;
 #ifdef STATIC_LEGACY
 OSSL_provider_init_fn ossl_legacy_provider_init;
 #endif
+#ifdef SMTC_MODULE
+# ifdef STATIC_SMTC
+OSSL_provider_init_fn ossl_smtc_provider_init;
+# endif
+#endif
+
 const OSSL_PROVIDER_INFO ossl_predefined_providers[] = {
 #ifdef FIPS_MODULE
     { "fips", NULL, ossl_fips_intern_provider_init, NULL, 1 },
+#elif defined(SMTC_MODULE)
+# ifdef STATIC_SMTC
+    { "smtc", NULL, ossl_smtc_provider_init, NULL, 0 },
+# endif
 #else
     { "default", NULL, ossl_default_provider_init, NULL, 1 },
 # ifdef STATIC_LEGACY

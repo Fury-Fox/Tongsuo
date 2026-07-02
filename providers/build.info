@@ -12,6 +12,10 @@
 # libdefault.a          Contains all algorithm implementations that should
 #                       into the default or base provider.
 #
+# libsmtc.a             Contains all algorithm implementations that should
+#                       go into the SMTC provider. The compilations for this
+#                       library are all done with SMTC_MODULE defined.
+#
 # To be noted is that the FIPS provider shares source code with libcrypto,
 # which means that select source files from crypto/ are compiled for
 # libfips.a the sources from providers/implementations.
@@ -38,6 +42,7 @@ INCLUDE[../libcrypto]=common/include
 # Libraries we're dealing with
 $LIBCOMMON=libcommon.a
 $LIBFIPS=libfips.a
+$LIBSMTC=libsmtc.a
 $LIBLEGACY=liblegacy.a
 $LIBDEFAULT=libdefault.a
 LIBS{noinst}=$LIBDEFAULT $LIBCOMMON
@@ -46,10 +51,12 @@ LIBS{noinst}=$LIBDEFAULT $LIBCOMMON
 # providers/implementations/include), which includes crypto/*_platform.h
 # (present in include), which in turn may include very internal header
 # files in crypto/, so let's have a common include list for them all.
-$COMMON_INCLUDES=../crypto ../include implementations/include common/include
+$COMMON_INCLUDES=../crypto ../include implementations/include common/include \
+    fips/include
 
 INCLUDE[$LIBCOMMON]=$COMMON_INCLUDES
 INCLUDE[$LIBFIPS]=.. $COMMON_INCLUDES
+INCLUDE[$LIBSMTC]=.. $COMMON_INCLUDES
 INCLUDE[$LIBLEGACY]=.. $COMMON_INCLUDES
 INCLUDE[$LIBDEFAULT]=.. $COMMON_INCLUDES
 DEFINE[$LIBFIPS]=FIPS_MODULE
@@ -63,6 +70,7 @@ DEPEND[$LIBCOMMON]{weak}=../libcrypto
 # The $LIBFIPS dependency on $LIBCOMMON is extra strong, to mitigate for
 # linking problems because they are interdependent
 SOURCE[$LIBFIPS]=$LIBCOMMON
+DEPEND[$LIBSMTC]=$LIBCOMMON
 DEPEND[$LIBLEGACY]=$LIBCOMMON
 DEPEND[$LIBDEFAULT]=$LIBCOMMON
 
@@ -118,6 +126,45 @@ IF[{- !$disabled{fips} -}]
   GENERATE[fipsmodule.cnf]=../util/mk-fipsmodule-cnf.pl \
           -module $(FIPSMODULE) -section_name fips_sect -key $(FIPSKEY)
   DEPEND[fipsmodule.cnf]=$FIPSGOAL
+
+  # Add VERSIONINFO resource for windows
+  IF[{- $config{target} =~ /^(?:Cygwin|mingw|VC-|BC-)/ -}]
+    GENERATE[fips.rc]=../util/mkrc.pl fips
+    SOURCE[$FIPSGOAL]=fips.rc
+  ENDIF
+ENDIF
+
+#
+# SMTC provider stuff
+#
+IF[{- !$disabled{smtc} -}]
+  LIBS{noinst}=$LIBSMTC
+  SUBDIRS=smtc
+
+  # Note: only support builtin for now
+  $SMTCGOAL=../libcrypto
+  SOURCE[$SMTCGOAL]=$LIBSMTC
+  DEFINE[$SMTCGOAL]=STATIC_SMTC
+  DEFINE[$LIBSMTC]=STATIC_SMTC
+
+  DEFINE[$SMTCGOAL]=SMTC_MODULE
+  DEFINE[$LIBDEFAULT]=SMTC_MODULE
+  DEFINE[../libssl]=SMTC_MODULE
+
+  IF[{- $disabled{module} -}]
+    DEFINE[$LIBLEGACY]=SMTC_MODULE
+  ENDIF
+
+{- use File::Spec::Functions;
+  our $ex_lib = $withargs{atf_slibce_lib} &&
+    (file_name_is_absolute($withargs{atf_slibce_lib}) ?
+    $withargs{atf_slibce_lib} : catfile(updir(), $withargs{atf_slibce_lib}));
+   ""
+-}
+
+  IF[{- !$disabled{atf_slibce} -}]
+    DEPEND[$SMTCGOAL]={- $ex_lib -}
+  ENDIF
 ENDIF
 
 #
@@ -146,6 +193,13 @@ IF[{- !$disabled{legacy} -}]
       SOURCE[legacy]=legacy.ld
       GENERATE[legacy.ld]=../util/providers.num
     ENDIF
+
+    # Add VERSIONINFO resource for windows
+    IF[{- $config{target} =~ /^(?:Cygwin|mingw|VC-|BC-)/ -}]
+      GENERATE[legacy.rc]=../util/mkrc.pl legacy
+      SOURCE[$LEGACYGOAL]=legacy.rc
+    ENDIF
+
     SOURCE[$LIBLEGACY]=prov_running.c
   ENDIF
 
@@ -162,3 +216,7 @@ ENDIF
 # include all the object files that are needed.
 $NULLGOAL=../libcrypto
 SOURCE[$NULLGOAL]=nullprov.c prov_running.c
+
+# template library, not used anywhere. It's merely here to ensure that the object files build
+LIBS{noinst}=libtemplate.a
+INCLUDE[libtemplate.a]=$COMMON_INCLUDES

@@ -13,6 +13,7 @@
 #include <openssl/evp.h>
 #include <openssl/conf.h>
 #include <openssl/x509v3.h>
+#include "internal/ssl_unwrap.h"
 #include "ssl_local.h"
 
 #define DELEGATED_CREDENTIAL_CLIENT_LABEL "TLS, client delegated credentials"
@@ -44,12 +45,22 @@ void SSL_CTX_disable_verify_peer_by_dc(SSL_CTX *ctx)
 
 void SSL_enable_verify_peer_by_dc(SSL *s)
 {
-    s->enable_verify_peer_by_dc = 1;
+    SSL_CONNECTION *sc = SSL_CONNECTION_FROM_SSL(s);
+
+    if (sc == NULL)
+        return;
+    
+    sc->enable_verify_peer_by_dc = 1;
 }
 
 void SSL_disable_verify_peer_by_dc(SSL *s)
 {
-    s->enable_verify_peer_by_dc = 0;
+    SSL_CONNECTION *sc = SSL_CONNECTION_FROM_SSL(s);
+
+    if (sc == NULL)
+        return;
+
+    sc->enable_verify_peer_by_dc = 0;
 }
 
 void SSL_CTX_enable_sign_by_dc(SSL_CTX *ctx)
@@ -64,17 +75,32 @@ void SSL_CTX_disable_sign_by_dc(SSL_CTX *ctx)
 
 void SSL_enable_sign_by_dc(SSL *s)
 {
-    s->enable_sign_by_dc = 1;
+    SSL_CONNECTION *sc = SSL_CONNECTION_FROM_SSL(s);
+
+    if (sc == NULL)
+        return;
+
+    sc->enable_sign_by_dc = 1;
 }
 
 void SSL_disable_sign_by_dc(SSL *s)
 {
-    s->enable_sign_by_dc = 0;
+    SSL_CONNECTION *sc = SSL_CONNECTION_FROM_SSL(s);
+
+    if (sc == NULL)
+        return;
+
+    sc->enable_sign_by_dc = 0;
 }
 
 int SSL_get_delegated_credential_tag(SSL *s)
 {
-    return s->delegated_credential_tag;
+    SSL_CONNECTION *sc = SSL_CONNECTION_FROM_SSL(s);
+
+    if (sc == NULL)
+        return 0;
+
+    return sc->delegated_credential_tag;
 }
 
 static int ssl_dc_tbs_data(unsigned char *parent_cert_raw,
@@ -199,6 +225,10 @@ int SSL_verify_delegated_credential_signature(X509 *parent_cert,
 
     parent_cert_raw_index = parent_cert_raw;
     parent_cert_len = i2d_X509_AUX(parent_cert, &parent_cert_raw_index);
+    if (parent_cert_len <= 0) {
+        ERR_raise(ERR_LIB_SSL, ERR_R_INTERNAL_ERROR);
+        goto err;
+    }
 
     if (!ssl_dc_tbs_data(parent_cert_raw, parent_cert_len,
                                            dc, is_server, &tbs, &tbs_len)) {
@@ -269,19 +299,25 @@ int DC_sign(DELEGATED_CREDENTIAL *dc, EVP_PKEY *dc_pkey,
     if (!DC_check_parent_cert_valid(ee_cert))
         goto end;
 
-    dc_pkey_raw_len = i2d_PUBKEY(dc_pkey, NULL);
-    if (dc_pkey_raw_len <= 0) {
+    ret = i2d_PUBKEY(dc_pkey, NULL);
+    if (ret <= 0) {
         ERR_raise(ERR_LIB_SSL, ERR_R_INTERNAL_ERROR);
         goto end;
     }
 
-    if ((dc_pkey_raw = OPENSSL_malloc(dc_pkey_raw_len)) == NULL) {
+    if ((dc_pkey_raw = OPENSSL_malloc(ret)) == NULL) {
         ERR_raise(ERR_LIB_SSL, ERR_R_MALLOC_FAILURE);
         goto end;
     }
 
     dc_pkey_raw_index = dc_pkey_raw;
-    dc_pkey_raw_len = i2d_PUBKEY(dc_pkey, &dc_pkey_raw_index);
+    ret = i2d_PUBKEY(dc_pkey, &dc_pkey_raw_index);
+    if (ret <= 0) {
+        ERR_raise(ERR_LIB_SSL, ERR_R_INTERNAL_ERROR);
+        goto end;
+    }
+
+    dc_pkey_raw_len = ret;
 
     dc_verify_lu = ssl_sigalg_lookup_by_pkey_and_hash(dc_pkey,
                                                       expect_verify_hash, 1);

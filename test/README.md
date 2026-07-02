@@ -5,7 +5,6 @@ After a successful build, and before installing, the libraries should be tested.
 Run:
 
     $ make test                                      # Unix
-    $ mms test                                       ! OpenVMS
     $ nmake test                                     # Windows
 
 **Warning:** you MUST run the tests from an unprivileged account
@@ -24,7 +23,6 @@ Full verbosity, showing full output of all successful and failed test cases
 (`make` macro `VERBOSE` or `V`):
 
     $ make V=1 test                                  # Unix
-    $ mms /macro=(V=1) test                          ! OpenVMS
     $ nmake V=1 test                                 # Windows
 
 Verbosity on failed (sub-)tests only
@@ -41,8 +39,7 @@ If you want to run just one or a few specific tests, you can use
 the make variable TESTS to specify them, like this:
 
     $ make TESTS='test_rsa test_dsa' test            # Unix
-    $ mms/macro="TESTS=test_rsa test_dsa" test       ! OpenVMS
-    $ nmake TESTS='test_rsa test_dsa' test           # Windows
+    $ nmake TESTS="test_rsa test_dsa" test           # Windows
 
 And of course, you can combine (Unix examples shown):
 
@@ -52,7 +49,6 @@ And of course, you can combine (Unix examples shown):
 You can find the list of available tests like this:
 
     $ make list-tests                                # Unix
-    $ mms list-tests                                 ! OpenVMS
     $ nmake list-tests                               # Windows
 
 Have a look at the manual for the perl module Test::Harness to
@@ -91,8 +87,7 @@ set of tests" in mind, initially being empty, here are the possible tokens:
                    TESTS="alltests -xxx".
 
 Also, all tokens except for "alltests" may have wildcards, such as *.
-(on Unix and Windows, BSD style wildcards are supported, while on VMS,
-it's VMS style wildcards)
+(on Unix and Windows, BSD style wildcards are supported)
 
 ### Examples
 
@@ -149,17 +144,33 @@ To run up to four tests in parallel at any given time:
 
     $ make HARNESS_JOBS=4 test
 
+Random numbers in tests
+-----------------------
+
+Some tests use random numbers as part of the test. In some cases a test failure
+may occur for some random numbers, but not for others. The seed used for the
+rand number generator can be set via the `OPENSSL_TEST_RAND_SEED` environment
+variable. It can also be set via the `OPENSSL_TEST_RAND_ORDER` environment
+variable which additionally randomises the order tests are run in (see below).
+
+When a test fails the test harness will display the seed used during the test
+(displaying either the `OPENSSL_TEST_RAND_SEED` or `OPENSSL_TEST_RAND_ORDER`
+environment variable value that must be used to recreate the results), e.g.
+
+    $ make OPENSSL_TEST_RAND_SEED=42 test
+
 Randomisation of Test Ordering
 ------------------------------
 
 By default, the test harness will execute tests in the order they were added.
 By setting the `OPENSSL_TEST_RAND_ORDER` environment variable to zero, the
-test ordering will be randomised.  If a randomly ordered test fails, the
-seed value used will be reported.  Setting the `OPENSSL_TEST_RAND_ORDER`
-environment variable to this value will rerun the tests in the same
-order.  This assures repeatability of randomly ordered test runs.
-This repeatability is independent of the operating system, processor or
-platform used.
+test ordering will be randomised. This additionally seeds the random number
+generator used within the tests as described in the section above. If a randomly
+ordered test fails, the seed value used will be reported.  Setting the
+`OPENSSL_TEST_RAND_ORDER` environment variable to this value will rerun the
+tests in the same order and will also seed the test random number generator.
+This assures repeatability of randomly ordered test runs. This repeatability is
+independent of the operating system, processor or platform used.
 
 To randomise the test ordering:
 
